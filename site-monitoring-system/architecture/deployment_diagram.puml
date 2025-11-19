@@ -1,0 +1,241 @@
+@startuml Construction Site Monitoring - Deployment Architecture
+
+!define GCPPuml https://raw.githubusercontent.com/davidholsgrove/plantuml-gcp-icons/master/dist
+!include GCPPuml/GCPCommon.puml
+!include GCPPuml/Compute/Cloud_Run.puml
+!include GCPPuml/Storage/Cloud_Storage.puml
+!include GCPPuml/Data_Analytics/BigQuery.puml
+
+title Construction Site Monitoring - Cloud Deployment Architecture
+
+' ============================================================================
+' EDGE LAYER
+' ============================================================================
+
+package "Construction Site" {
+    node "IP Camera 1" as Cam1 {
+        component "RTSP Stream" as Stream1
+    }
+
+    node "IP Camera 2" as Cam2 {
+        component "RTSP Stream" as Stream2
+    }
+
+    node "Mobile Device" as Mobile {
+        component "Mobile App" as MobileApp
+        component "Camera API" as MobileAPI
+    }
+}
+
+' ============================================================================
+' KUBERNETES CLUSTER
+' ============================================================================
+
+cloud "Google Cloud Platform" {
+
+    package "GKE Cluster" {
+        node "Load Balancer" as LB {
+            component "Nginx Ingress" as Nginx
+        }
+
+        package "API Tier" {
+            node "API Pod 1" as API1 {
+                component "FastAPI" as FastAPI1
+                component "uvicorn" as Uvicorn1
+            }
+
+            node "API Pod 2" as API2 {
+                component "FastAPI" as FastAPI2
+                component "uvicorn" as Uvicorn2
+            }
+
+            node "API Pod 3" as API3 {
+                component "FastAPI" as FastAPI3
+                component "uvicorn" as Uvicorn3
+            }
+        }
+
+        package "Processing Tier" {
+            node "Camera Worker 1" as Worker1 {
+                component "Camera Manager" as CM1
+                component "Privacy Processor" as PP1
+                component "Safety Detector" as SD1
+                component "Progress Monitor" as PM1
+            }
+
+            node "Camera Worker 2" as Worker2 {
+                component "Camera Manager" as CM2
+                component "Privacy Processor" as PP2
+                component "Safety Detector" as SD2
+                component "Progress Monitor" as PM2
+            }
+        }
+
+        package "Data Tier" {
+            database "PostgreSQL\n(TimescaleDB)" as DB {
+                storage "Incidents" as DBIncidents
+                storage "Alerts" as DBAlerts
+                storage "Progress" as DBProgress
+            }
+
+            database "Redis" as Redis {
+                storage "Frame Queue" as RedisQueue
+                storage "Alert Cache" as RedisCache
+            }
+        }
+    }
+
+    ' ============================================================================
+    ' GOOGLE CLOUD SERVICES
+    ' ============================================================================
+
+    package "Google Cloud Storage" {
+        storage "Video Frames\nBucket" as GCS {
+            folder "frames/2024/..." as FramesFolder
+        }
+    }
+
+    package "BigQuery" {
+        database "Analytics\nDataset" as BQ {
+            storage "incidents" as BQIncidents
+            storage "progress" as BQProgress
+            storage "alerts" as BQAlerts
+            storage "feedback" as BQFeedback
+        }
+    }
+
+    package "Vertex AI" {
+        component "Model Registry" as ModelRegistry
+        component "Training Jobs" as Training
+        component "Prediction\nEndpoints" as Prediction
+    }
+
+    package "Cloud Functions" {
+        component "ETL Pipeline" as ETL
+        component "Report Generator" as ReportGen
+    }
+
+    package "Monitoring" {
+        component "Cloud Logging" as Logging
+        component "Cloud Monitoring" as Monitoring
+        component "Cloud Trace" as Trace
+    }
+}
+
+' ============================================================================
+' EXTERNAL INTEGRATIONS
+' ============================================================================
+
+cloud "External Services" {
+    component "Procore API" as ProcoreAPI
+    component "SendGrid" as SendGrid
+    component "Twilio SMS" as Twilio
+    component "FCM" as FCM
+}
+
+' ============================================================================
+' USERS
+' ============================================================================
+
+actor "Safety Manager" as SafetyMgr
+actor "Project Manager" as ProjectMgr
+actor "Site Worker" as Worker
+
+node "Web Dashboard" as Dashboard
+node "Mobile App" as UserMobileApp
+
+' ============================================================================
+' CONNECTIONS
+' ============================================================================
+
+' Edge to Cloud
+Cam1 --> Nginx : RTSP/HTTPS
+Cam2 --> Nginx : RTSP/HTTPS
+MobileApp --> Nginx : HTTPS/WebSocket
+
+' Load Balancer to API
+Nginx --> API1
+Nginx --> API2
+Nginx --> API3
+
+' API to Workers (via Redis Queue)
+API1 --> Redis
+API2 --> Redis
+API3 --> Redis
+Worker1 --> Redis
+Worker2 --> Redis
+
+' Workers to Data
+Worker1 --> DB
+Worker2 --> DB
+Worker1 --> GCS : Store frames
+Worker2 --> GCS : Store frames
+
+' Data to Analytics
+Worker1 --> BQ : Stream events
+Worker2 --> BQ : Stream events
+GCS --> ETL : Trigger
+ETL --> BQ : Load data
+
+' ML Pipeline
+BQ --> Training : Training data
+Training --> ModelRegistry : Store model
+ModelRegistry --> Prediction : Deploy
+Prediction --> Worker1 : Inference
+Prediction --> Worker2 : Inference
+
+' External Integrations
+API1 --> ProcoreAPI : Safety observations
+API2 --> ProcoreAPI : Daily logs
+Worker1 --> SendGrid : Email alerts
+Worker1 --> Twilio : SMS alerts
+Worker1 --> FCM : Push notifications
+
+' Monitoring
+API1 --> Logging
+Worker1 --> Logging
+API1 --> Monitoring
+Worker1 --> Trace
+
+' Users
+SafetyMgr --> Dashboard : HTTPS
+ProjectMgr --> Dashboard : HTTPS
+Worker --> UserMobileApp : HTTPS
+Dashboard --> Nginx : API calls
+UserMobileApp --> Nginx : API calls
+
+' Report Generation
+BQ --> ReportGen : Trigger
+ReportGen --> GCS : Store reports
+ReportGen --> ProcoreAPI : Upload reports
+
+note right of GKE Cluster
+  **Autoscaling:**
+  - API: 3-10 pods
+  - Workers: 2-20 pods
+  - Horizontal Pod Autoscaler
+  - Based on CPU/Memory
+
+  **High Availability:**
+  - Multi-zone deployment
+  - Regional load balancing
+  - Automated failover
+end note
+
+note right of DB
+  **Database:**
+  - TimescaleDB for time-series
+  - Automated backups
+  - Point-in-time recovery
+  - Read replicas
+end note
+
+note right of Vertex AI
+  **ML Pipeline:**
+  - Continuous training
+  - A/B testing
+  - Model versioning
+  - Performance monitoring
+end note
+
+@enduml

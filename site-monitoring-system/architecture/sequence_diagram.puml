@@ -1,0 +1,140 @@
+@startuml Construction Site Monitoring - Sequence Diagram
+
+title Safety Incident Detection and Alert Flow
+
+actor User
+participant "API" as API
+participant "CameraManager" as CM
+participant "IPCamera" as Cam
+participant "PrivacyProcessor" as Privacy
+participant "SafetyDetector" as Safety
+participant "AlertManager" as Alert
+participant "NotificationService" as Notify
+participant "DataLakeClient" as DL
+participant "ProcoreClient" as Procore
+participant "MLPipeline" as ML
+
+== Camera Setup ==
+User -> API: POST /cameras (RTSP URL)
+activate API
+API -> CM: add_camera(camera_source)
+activate CM
+CM -> Cam: create IPCamera
+activate Cam
+API --> User: Camera created
+CM -> Cam: connect()
+Cam -> Cam: establish RTSP connection
+Cam --> CM: connected
+CM -> CM: start_camera_thread
+deactivate CM
+deactivate API
+
+== Frame Capture & Processing ==
+loop Every frame
+    Cam -> Cam: capture frame
+    Cam -> CM: emit VideoFrame
+    activate CM
+
+    CM -> Privacy: process_frame(frame)
+    activate Privacy
+    Privacy -> Privacy: detect faces
+    Privacy -> Privacy: blur faces
+    Privacy -> Privacy: blur license plates
+    Privacy --> CM: processed_frame
+    deactivate Privacy
+
+    CM -> Safety: detect_hazards(frame)
+    activate Safety
+    Safety -> Safety: detect_falls()
+    Safety -> Safety: detect_struck_by()
+    Safety -> Safety: detect_ppe_violations()
+
+    alt Hazard Detected
+        Safety --> CM: List<SafetyIncident>
+        deactivate Safety
+
+        CM -> Alert: create_alert_from_incident(incident)
+        activate Alert
+
+        Alert -> Alert: check suppression rules
+        Alert -> Alert: check rate limits
+
+        alt Not Suppressed
+            Alert -> Alert: determine channels
+            Alert -> Notify: send_alert(alert)
+            activate Notify
+
+            par Multi-channel notification
+                Notify -> Notify: send_push()
+                Notify -> Notify: send_email()
+                Notify -> Notify: send_webhook()
+            end
+
+            Notify --> Alert: delivery status
+            deactivate Notify
+
+            Alert -> DL: store_incident(incident)
+            activate DL
+            DL -> DL: upload to BigQuery
+            DL --> Alert: stored
+            deactivate DL
+
+            Alert -> Procore: create_safety_observation(incident)
+            activate Procore
+            Procore -> Procore: POST to Procore API
+            Procore --> Alert: observation created
+            deactivate Procore
+
+            Alert --> User: Push Notification
+            Alert --> User: Email Alert
+        end
+        deactivate Alert
+    end
+    deactivate CM
+end
+
+== Human-in-the-Loop Feedback ==
+User -> API: POST /feedback (false positive)
+activate API
+API -> Alert: process_hitl_feedback(feedback)
+activate Alert
+
+Alert -> Alert: record feedback
+Alert -> Alert: adjust suppression rules
+
+Alert -> DL: store_hitl_feedback(feedback)
+activate DL
+DL --> Alert: stored
+deactivate DL
+
+Alert -> ML: process_feedback_batch([feedback])
+activate ML
+ML -> ML: analyze feedback patterns
+ML -> ML: check retrain threshold
+
+alt Retrain Needed
+    ML -> ML: create_training_dataset()
+    ML -> ML: train_model()
+    ML -> ML: evaluate_model()
+    ML -> ML: deploy_model()
+end
+
+ML --> Alert: feedback processed
+deactivate ML
+
+Alert --> API: feedback recorded
+deactivate Alert
+API --> User: 200 OK
+deactivate API
+
+== Daily Digest ==
+loop Daily at 9 AM
+    Alert -> Alert: generate_daily_digest()
+    Alert -> Notify: send_batch(digest_alerts)
+    activate Notify
+    Notify -> Notify: send_email()
+    Notify --> User: Daily Safety Digest
+    deactivate Notify
+end
+
+@enduml

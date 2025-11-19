@@ -1,0 +1,292 @@
+@startuml Construction Site Monitoring - Class Diagram
+
+' ============================================================================
+' LAYER 1: DATA ACQUISITION
+' ============================================================================
+
+package "Layer 1: Data Acquisition" {
+    abstract class CameraInterface {
+        +camera_source: CameraSource
+        +is_active: bool
+        +frame_count: int
+        {abstract} +connect(): bool
+        {abstract} +disconnect(): void
+        {abstract} +get_frame(): VideoFrame
+        {abstract} +stream_frames(): Generator
+    }
+
+    class IPCamera extends CameraInterface {
+        -capture: VideoCapture
+        -rtsp_url: str
+        +connect(): bool
+        +disconnect(): void
+        +get_frame(): VideoFrame
+    }
+
+    class MobileCamera extends CameraInterface {
+        -api_endpoint: str
+        -device_id: str
+        +connect(): bool
+        +get_frame(): VideoFrame
+    }
+
+    class CameraManager {
+        -cameras: Dict<UUID, CameraInterface>
+        -frame_queues: Dict<UUID, Queue>
+        -frame_callbacks: List<Callable>
+        +add_camera(source): bool
+        +start_camera(id): bool
+        +stop_camera(id): void
+        +register_callback(callback): void
+    }
+
+    class CameraFactory {
+        {static} +create_camera(source): CameraInterface
+    }
+
+    CameraManager o-- CameraInterface
+    CameraFactory ..> CameraInterface
+}
+
+' ============================================================================
+' LAYER 2: PROCESSING
+' ============================================================================
+
+package "Layer 2: Processing" {
+    class PrivacyProcessor {
+        -blur_faces: bool
+        -blur_license_plates: bool
+        -face_cascade: CascadeClassifier
+        +process_frame(frame): VideoFrame
+        -_blur_faces(image): ndarray
+        -_blur_license_plates(image): ndarray
+    }
+
+    class SafetyDetector {
+        -models: Dict
+        -confidence_threshold: float
+        +detect_hazards(frame): List<SafetyIncident>
+        -_detect_falls(frame): List
+        -_detect_struck_by(frame): List
+        -_detect_caught_in(frame): List
+        -_detect_electrocution(frame): List
+        -_detect_ppe_violations(frame): List
+    }
+
+    class ProgressMonitor {
+        -baselines: Dict
+        -models: Dict
+        +detect_progress(frame): ProgressDetection
+        -_classify_phase(frame): Tuple
+        -_estimate_completion(frame): float
+        -_detect_changes(current, baseline): List
+        +set_baseline(frame, phase): void
+    }
+}
+
+' ============================================================================
+' LAYER 3: ALERTING
+' ============================================================================
+
+package "Layer 3: Alerting & HITL" {
+    class AlertManager {
+        -recent_alerts: Dict
+        -pending_alerts: List<Alert>
+        -feedback_history: List<HITLFeedback>
+        +create_alert_from_incident(incident): Alert
+        +aggregate_alerts(window): List<Alert>
+        +process_hitl_feedback(feedback): void
+        -_should_suppress(key, severity): bool
+    }
+
+    abstract class NotificationProvider {
+        {abstract} +send(alert, recipients): bool
+    }
+
+    class PushNotificationProvider extends NotificationProvider {
+        -api_key: str
+        +send(alert, recipients): bool
+    }
+
+    class EmailNotificationProvider extends NotificationProvider {
+        -smtp_host: str
+        +send(alert, recipients): bool
+        -_generate_email_body(alert): str
+    }
+
+    class NotificationService {
+        -providers: Dict<Channel, Provider>
+        +send_alert(alert): Dict
+        +send_batch(alerts): Dict
+    }
+
+    AlertManager --> NotificationService
+    NotificationService o-- NotificationProvider
+}
+
+' ============================================================================
+' LAYER 4: ANALYTICS
+' ============================================================================
+
+package "Layer 4: Analytics & ML" {
+    class DataLakeClient {
+        -project_id: str
+        -bucket_name: str
+        -gcs_client: Client
+        -bq_client: Client
+        +store_frame(frame): str
+        +store_incident(incident): bool
+        +query_incidents(filters): List
+        +export_training_dataset(path): str
+    }
+
+    class MLTrainingPipeline {
+        -vertex_client: Client
+        -training_history: List
+        +process_feedback_batch(feedback): Dict
+        +create_training_dataset(source): Dict
+        +train_model(type, dataset): Dict
+        +deploy_model(model_id): Dict
+        +monitor_model_performance(id): Dict
+    }
+
+    class GamificationEngine {
+        -user_scores: Dict<str, Score>
+        -team_scores: Dict
+        -badges: Dict
+        +record_safe_day(user_id): Dict
+        +record_incident(user_id, incident): Dict
+        +get_leaderboard(scope): List
+        -_check_badge_eligibility(score): List
+    }
+
+    MLTrainingPipeline --> DataLakeClient
+}
+
+' ============================================================================
+' LAYER 5: INTEGRATION
+' ============================================================================
+
+package "Layer 5: Integration" {
+    class FastAPIApp {
+        +get_cameras(): List
+        +create_camera(data): Camera
+        +list_alerts(filters): List
+        +submit_feedback(data): Feedback
+        +get_analytics(): Dict
+    }
+
+    class ProcoreClient {
+        -access_token: str
+        -company_id: str
+        +authenticate(): bool
+        +get_projects(): List
+        +create_safety_observation(incident): Dict
+        +create_daily_log_entry(progress): Dict
+        +upload_compliance_report(report): Dict
+    }
+
+    FastAPIApp --> AlertManager
+    FastAPIApp --> SafetyDetector
+    FastAPIApp --> ProgressMonitor
+    FastAPIApp --> GamificationEngine
+    ProcoreClient ..> SafetyIncident
+    ProcoreClient ..> ProgressDetection
+}
+
+' ============================================================================
+' SHARED MODELS
+' ============================================================================
+
+package "Shared Models" {
+    class CameraSource {
+        +id: UUID
+        +name: str
+        +type: CameraType
+        +url: str
+        +location: str
+    }
+
+    class VideoFrame {
+        +id: UUID
+        +camera_id: UUID
+        +timestamp: datetime
+        +image_data: bytes
+    }
+
+    class SafetyIncident {
+        +id: UUID
+        +incident_type: SafetyHazardType
+        +fatal_four_category: OSHAFatalFour
+        +severity: AlertSeverity
+        +confidence: float
+    }
+
+    class ProgressDetection {
+        +id: UUID
+        +phase: ConstructionPhase
+        +completion_percentage: float
+        +detected_elements: List
+    }
+
+    class Alert {
+        +id: UUID
+        +severity: AlertSeverity
+        +status: AlertStatus
+        +channels: List<NotificationChannel>
+    }
+
+    class HITLFeedback {
+        +id: UUID
+        +alert_id: UUID
+        +feedback_type: HITLFeedbackType
+        +user_id: str
+    }
+
+    enum CameraType {
+        IP_CAMERA
+        MOBILE_CAMERA
+        WEBCAM
+        DRONE
+    }
+
+    enum ConstructionPhase {
+        SITE_PREPARATION
+        FOUNDATION
+        FRAMING
+        MEP
+        INSULATION_DRYWALL
+        INTERIOR_FINISHES
+        EXTERIOR_FINISHES
+        FINAL_INSPECTION
+    }
+
+    enum OSHAFatalFour {
+        FALLS
+        STRUCK_BY
+        CAUGHT_IN_BETWEEN
+        ELECTROCUTION
+    }
+
+    enum AlertSeverity {
+        CRITICAL
+        HIGH
+        MEDIUM
+        LOW
+        INFO
+    }
+}
+
+' Relationships
+CameraInterface --> CameraSource
+CameraInterface --> VideoFrame
+PrivacyProcessor --> VideoFrame
+SafetyDetector --> VideoFrame
+SafetyDetector --> SafetyIncident
+ProgressMonitor --> VideoFrame
+ProgressMonitor --> ProgressDetection
+AlertManager --> SafetyIncident
+AlertManager --> Alert
+AlertManager --> HITLFeedback
+
+@enduml
